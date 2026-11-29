@@ -21,7 +21,7 @@
 //! (on button presses only) with a 40 ms timeout, and it aborts if the target hangs.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Mutex, mpsc};
 use std::thread::JoinHandle;
 
@@ -137,8 +137,8 @@ pub struct Press {
 /// Whether the cursor at `pt` is still within the drag rectangle around the press at
 /// `start`, so a held title-bar press is still a click. The rectangle is the one Windows
 /// uses (`DragDetect`, and dragging a truly maximized window's title bar): `drag` pixels
-/// on each side of the press, the right and bottom edges excluded. With the default of 4,
-/// a drag starts 4 pixels right or down, or 5 left or up, at any display scaling.
+/// on each side of the press, the right and bottom edges excluded. With Windows' default
+/// of 4, a drag starts 4 pixels right or down, or 5 left or up, at any display scaling.
 fn in_drag_rect(start: Point, pt: Point, (cx, cy): (i32, i32)) -> bool {
     (start.x - cx..start.x + cx).contains(&pt.x) && (start.y - cy..start.y + cy).contains(&pt.y)
 }
@@ -295,7 +295,7 @@ impl Recognizer {
     }
 
     /// The mouse moved (with the left button down, if a press is pending). `drag` is the
-    /// system drag distance (`SM_CXDRAG`, `SM_CYDRAG`); see [`in_drag_rect`].
+    /// drag distance (Windows' own or the user's, see [`configure`]); see [`in_drag_rect`].
     pub fn moved(&mut self, pt: Point, drag: (i32, i32)) -> Verdict {
         if let Some(Pending::CaptionHold { root, start }) = self.pending
             && !in_drag_rect(start, pt, drag)
@@ -416,6 +416,8 @@ static WIN_UP_BYPASS_ON: AtomicBool = AtomicBool::new(false);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 static BYPASS: AtomicU8 = AtomicU8::new(0);
 static LOCK_ON: AtomicBool = AtomicBool::new(false);
+/// The drag distance that restores a locked window, in pixels; 0 = Windows' own.
+static DRAG_DISTANCE: AtomicU32 = AtomicU32::new(0);
 /// Zone-maximized windows and the window rect we put each in. A window is locked only
 /// while it's still exactly there (moved or resized by anything else = unlocked).
 static LOCKED: Mutex<Vec<(Hwnd, Rect)>> = Mutex::new(Vec::new());
@@ -461,8 +463,18 @@ fn is_locked(root: HWND) -> bool {
     }
 }
 
-pub fn configure(mouse: bool, win_up: bool, win_up_bypass: bool, bypass: BypassModifier, lock: bool) {
+/// `drag_distance`: how far the cursor moves, holding a locked window's title bar, before
+/// the window restores; `None` = Windows' own drag distance.
+pub fn configure(
+    mouse: bool,
+    win_up: bool,
+    win_up_bypass: bool,
+    bypass: BypassModifier,
+    lock: bool,
+    drag_distance: Option<u32>,
+) {
     LOCK_ON.store(lock, Ordering::Relaxed);
+    DRAG_DISTANCE.store(drag_distance.unwrap_or(0), Ordering::Relaxed);
     MOUSE_ON.store(mouse, Ordering::Relaxed);
     WIN_UP_ON.store(win_up, Ordering::Relaxed);
     WIN_UP_BYPASS_ON.store(win_up_bypass, Ordering::Relaxed);
@@ -475,6 +487,20 @@ pub fn configure(mouse: bool, win_up: bool, win_up_bypass: bool, bypass: BypassM
         },
         Ordering::Relaxed,
     );
+}
+
+/// Windows' drag distance (`SM_CXDRAG`, `SM_CYDRAG`): 4 pixels each way unless changed
+/// in Windows. Not scaled with the display.
+pub fn windows_drag_distance() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) }
+}
+
+/// The drag distance that restores a locked window: the user's, or Windows' own.
+fn drag_distance() -> (i32, i32) {
+    match i32::try_from(DRAG_DISTANCE.load(Ordering::Relaxed)) {
+        Ok(d) if d > 0 => (d, d),
+        _ => windows_drag_distance(),
+    }
 }
 
 pub fn set_paused(paused: bool) {
@@ -575,8 +601,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
                 if !r.wants_moves() {
                     return Verdict::Pass;
                 }
-                let drag = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
-                r.moved(Point::new(info.pt.x, info.pt.y), drag)
+                r.moved(Point::new(info.pt.x, info.pt.y), drag_distance())
             });
             if let Verdict::DragRestore(h) = verdict {
                 fire(h, Kind::DragRestore);

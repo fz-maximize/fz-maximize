@@ -77,6 +77,12 @@ pub struct Config {
     /// Lock zone-maximized windows like truly maximized ones: their edges don't resize,
     /// and dragging the title bar restores the pre-snap size (drag to restore).
     pub lock_zone_maximized: bool,
+    /// How far the cursor moves, holding a locked window's title bar, before the window
+    /// restores: Windows' own drag distance (`SM_CXDRAG`/`SM_CYDRAG`, 4 pixels unless
+    /// changed in Windows), like a truly maximized window.
+    pub drag_to_restore_match_windows: bool,
+    /// That distance in pixels (1-100) when not matching Windows.
+    pub drag_to_restore_distance: u32,
     /// Intercept maximize-button clicks and title-bar double-clicks before Windows
     /// maximizes (no maximize animation flash). Uses a low-level mouse hook.
     pub preempt_mouse_maximize: bool,
@@ -158,6 +164,8 @@ impl Default for Config {
             already_in_zone: AlreadyInZone::Restore,
             snap_on_drag_maximize: true,
             lock_zone_maximized: true,
+            drag_to_restore_match_windows: true,
+            drag_to_restore_distance: 4,
             preempt_mouse_maximize: true,
             preempt_win_up: true,
             animate_maximize: true,
@@ -233,6 +241,11 @@ snap_on_drag_maximize = true
 # dragging the title bar returns the window to its size from before the snap (drag to
 # restore). Hold the bypass key to resize or move a locked window normally.
 lock_zone_maximized = true
+# How far the mouse moves, holding a locked window's title bar, before the window
+# restores. true = Windows' own drag distance (4 pixels unless changed in Windows), like
+# a truly maximized window; false = drag_to_restore_distance pixels (1-100) instead.
+drag_to_restore_match_windows = true
+drag_to_restore_distance = 4
 
 # Hold this while clicking Maximize / double-clicking the title bar to get the normal
 # full-monitor maximize: "shift" | "ctrl" | "alt" | "none"
@@ -354,6 +367,9 @@ impl Config {
         if !(50..=1000).contains(&self.animation_ms) {
             return Err("animation_ms must be between 50 and 1000".into());
         }
+        if !(1..=100).contains(&self.drag_to_restore_distance) {
+            return Err("drag_to_restore_distance must be between 1 and 100 pixels".into());
+        }
         if !(self.min_aspect_ratio.is_finite() && self.min_aspect_ratio >= 0.0) {
             return Err("min_aspect_ratio must be a non-negative number".into());
         }
@@ -390,6 +406,12 @@ impl Config {
         };
         std::time::Duration::from_millis(u64::from(ms))
     }
+
+    /// The drag distance that restores a locked window, in pixels, or `None` for
+    /// Windows' own.
+    pub fn custom_drag_distance(&self) -> Option<u32> {
+        (!self.drag_to_restore_match_windows).then_some(self.drag_to_restore_distance)
+    }
 }
 
 #[cfg(test)]
@@ -404,6 +426,16 @@ mod tests {
         c.animation_match_windows = false;
         c.animation_ms = 400;
         assert_eq!(c.animation_duration().as_millis(), 400);
+    }
+
+    #[test]
+    fn drag_distance_follows_windows_unless_overridden() {
+        let mut c = Config::default();
+        assert_eq!(c.custom_drag_distance(), None, "Windows' own distance is the default");
+        c.drag_to_restore_distance = 12;
+        assert_eq!(c.custom_drag_distance(), None);
+        c.drag_to_restore_match_windows = false;
+        assert_eq!(c.custom_drag_distance(), Some(12));
     }
 
     #[test]
@@ -423,6 +455,8 @@ mod tests {
             already_in_zone: AlreadyInZone::Maximize,
             snap_on_drag_maximize: false,
             lock_zone_maximized: false,
+            drag_to_restore_match_windows: false,
+            drag_to_restore_distance: 17,
             preempt_mouse_maximize: false,
             preempt_win_up: false,
             animate_maximize: false,
@@ -503,6 +537,9 @@ mod tests {
         assert!(parse("log_level = \"loud\"").is_err());
         assert!(parse("animation_ms = 5").is_err());
         assert!(parse("animation_ms = 5000").is_err());
+        assert!(parse("drag_to_restore_distance = 0").is_err());
+        assert!(parse("drag_to_restore_distance = 101").is_err());
+        assert!(parse("drag_to_restore_distance = -3").is_err());
         assert!(parse("on_fancyzones_mismatch = \"panic\"").is_err());
         for bad in ["24:00", "12:60", "3", "3:5", "03:00 AM", "-1:00", "", "1:2:3"] {
             assert!(parse(&format!("update_check_time = \"{bad}\"")).is_err(), "{bad:?}");

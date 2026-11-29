@@ -72,7 +72,8 @@ The release binary is a GUI-subsystem app, so in PowerShell pipe its output to s
   flash. No DLL is injected into other processes. Everything else (drag to the top edge,
   custom title bars, programmatic maximizes) is corrected right after Windows maximizes.
   The same hooks implement the window lock (`lock_zone_maximized`): resize drags on a
-  zone-maximized window are blocked and title-bar drags restore it.
+  zone-maximized window are blocked and title-bar drags restore it, once the cursor is
+  past Windows' drag distance (`SM_CXDRAG`) or the user's own (`drag_to_restore_distance`).
 * **Animation** (`animate.rs`). DWM thumbnails of the window, scaled on the GPU and paced
   with `DwmFlush` at the display's refresh rate, in Windows 10's zoom style or Windows 11's
   morph style. Follows Windows' animation settings. The old window's picture is the one

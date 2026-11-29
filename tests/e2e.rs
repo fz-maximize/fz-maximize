@@ -962,6 +962,8 @@ fn bypass_modifier_is_configurable() {
 const SET_OK: i32 = 1;
 const SET_MODIFIER: i32 = 110;
 const SET_DRAG: i32 = 112;
+const SET_DRAG_MATCH: i32 = 116;
+const SET_DRAG_PX: i32 = 117;
 const SET_ASPECT: i32 = 130;
 
 fn find_top_level(class: windows::core::PCWSTR) -> Option<HWND> {
@@ -1084,9 +1086,16 @@ fn settings_window_saves_and_applies() {
     );
     eprintln!("invalid value: error shown, nothing saved");
 
-    // 2. Change the modifier to Ctrl, untick drag-snapping, OK.
+    // 2. Change the modifier to Ctrl, untick drag-snapping, set a drag distance, OK.
     unsafe {
         set_control_text(settings_item(s, SET_ASPECT), "0");
+        SendMessageW(
+            settings_item(s, SET_DRAG_MATCH),
+            BM_SETCHECK,
+            Some(WPARAM(0)),
+            Some(LPARAM(0)),
+        );
+        set_control_text(settings_item(s, SET_DRAG_PX), "12");
         SendMessageW(
             settings_item(s, SET_MODIFIER),
             CB_SETCURSEL,
@@ -1110,6 +1119,10 @@ fn settings_window_saves_and_applies() {
     assert!(text.contains("bypass_modifier = \"ctrl\""), "config not saved:\n{text}");
     assert!(
         text.contains("snap_on_drag_maximize = false"),
+        "config not saved:\n{text}"
+    );
+    assert!(
+        text.contains("drag_to_restore_match_windows = false\ndrag_to_restore_distance = 12"),
         "config not saved:\n{text}"
     );
     assert!(
@@ -2554,6 +2567,82 @@ fn locked_zone_maximized_window_resists_resize_and_drag_restores() {
     assert!(
         size_of(&window_rect(h)).0 < size_of(&after).0 - 50,
         "unlocked window should resize"
+    );
+}
+
+/// With its own drag distance set (instead of Windows'), a locked window stays put through
+/// a wobble past Windows' distance but within its own, and restores past its own.
+#[test]
+#[ignore = "drives the live desktop with real clicks; run with `task e2e`"]
+fn locked_window_drag_distance_can_be_set() {
+    const PX: i32 = 20;
+    let (cx, cy) = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    if cx.max(cy) >= PX - 1 {
+        eprintln!("SKIP: Windows' drag distance ({cx} by {cy}) is already {PX} pixels or more");
+        return;
+    }
+    let config =
+        format!("animate_maximize = false\ndrag_to_restore_match_windows = false\ndrag_to_restore_distance = {PX}\n");
+    let Some((_guard, h, zones, _log)) = setup_with("fz-maximize-e2e-dragpx.log", Some(&config)) else {
+        return;
+    };
+    let zone = zones[1];
+    let mut original = POINT::default();
+    unsafe { GetCursorPos(&mut original).unwrap() };
+    let _mouse = MouseGuard(original);
+
+    let before = place_inside(h, &zone);
+    force_foreground(h);
+    std::thread::sleep(Duration::from_millis(500));
+    let (max_btn, _) = title_bar_buttons(h);
+    click(h, max_btn.x, max_btn.y);
+    assert!(
+        wait_until(Duration::from_secs(2), || frame(h).near(&zone, 1)),
+        "not snapped"
+    );
+    std::thread::sleep(Duration::from_millis(500));
+    let snapped = window_rect(h);
+
+    // 1. Wobbling up to its distance (right, left and down; up could leave the screen) is
+    // still a click, though Windows' own distance would have restored it.
+    let caption = caption_point(h);
+    send_mouse(caption.x, caption.y, MOUSE_EVENT_FLAGS(0));
+    std::thread::sleep(Duration::from_millis(40));
+    send_mouse(caption.x, caption.y, MOUSEEVENTF_LEFTDOWN);
+    std::thread::sleep(Duration::from_millis(40));
+    let wobble = [
+        (caption.x + PX - 1, caption.y),
+        (caption.x - PX, caption.y + PX - 1),
+        (caption.x, caption.y + PX - 1),
+    ];
+    for (x, y) in wobble {
+        send_mouse(x, y, MOUSE_EVENT_FLAGS(0));
+        std::thread::sleep(Duration::from_millis(30));
+        let mut at = POINT::default();
+        unsafe { GetCursorPos(&mut at).unwrap() };
+        assert_eq!((at.x, at.y), (x, y), "cursor didn't land where the test put it");
+    }
+    send_mouse(caption.x, caption.y + PX - 1, MOUSEEVENTF_LEFTUP);
+    std::thread::sleep(Duration::from_millis(700)); // past the double-click time
+    assert!(
+        window_rect(h).near(&snapped, 1),
+        "a wobble within the set distance moved the locked window: {:?}",
+        window_rect(h)
+    );
+
+    // 2. Past it, the title-bar drag restores the pre-snap size.
+    let to = POINT {
+        x: caption.x + PX,
+        y: caption.y,
+    };
+    drag(caption, to, 4);
+    let mid = window_rect(h);
+    send_mouse(to.x, to.y, MOUSEEVENTF_LEFTUP);
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(
+        size_of(&mid),
+        size_of(&before),
+        "should be back to its pre-snap size once dragged {PX} pixels"
     );
 }
 

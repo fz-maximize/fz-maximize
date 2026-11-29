@@ -50,6 +50,8 @@ pub struct Context {
     pub monitors_hint: String,
     /// FancyZones agreement summary.
     pub check_status: String,
+    /// Windows' drag distance in pixels (x, y), shown on its "match Windows" checkbox.
+    pub windows_drag_distance: (i32, i32),
 }
 
 /// Saves and applies settings; returns a user-facing error message on failure.
@@ -110,6 +112,8 @@ const ID_MODIFIER: i32 = 110;
 const ID_ALREADY: i32 = 111;
 const ID_DRAG: i32 = 112;
 const ID_LOCK: i32 = 115;
+const ID_DRAG_MATCH: i32 = 116;
+const ID_DRAG_PX: i32 = 117;
 const ID_PRE_MOUSE: i32 = 120;
 const ID_PRE_WINUP: i32 = 121;
 const ID_WINUP_BYPASS: i32 = 122;
@@ -130,6 +134,9 @@ const ID_LOGLEVEL: i32 = 151;
 const ID_UPDATES: i32 = 152;
 const ID_UPDATE_TIME: i32 = 153;
 const ID_AUTO_INSTALL: i32 = 154;
+/// Static control style: right-aligned text (in `Win32_System_SystemServices`, which this
+/// crate doesn't otherwise need).
+const SS_RIGHT: u32 = 0x2;
 /// Hint labels (drawn in grey) use ids in this range.
 const ID_HINT_FIRST: i32 = 900;
 
@@ -141,6 +148,8 @@ const ID_HINT_FIRST: i32 = 900;
 enum Ctl {
     Group,
     Label,
+    /// A label whose text ends at its right edge (next to the box it names).
+    RightLabel,
     Hint,
     Check,
     Combo,
@@ -237,6 +246,18 @@ impl Builder {
         self.push(id, ctl, "", x + iw - w, self.y, w, h);
         self.y += ROW + 2;
     }
+    /// A checkbox and, at the right of the same row, a labeled box that applies while it's
+    /// off ("Match Windows' ...", "Otherwise: [ ]").
+    fn check_or_box(&mut self, id: i32, text: &str, label: &str, box_id: i32, w: i32) {
+        const LABEL_W: i32 = 160;
+        let (x, iw) = (self.ix(), self.iw());
+        let box_x = x + iw - w;
+        let label_x = box_x - 8 - LABEL_W;
+        self.push(id, Ctl::Check, text, x, self.y + 1, label_x - 8 - x, 20);
+        self.push(0, Ctl::RightLabel, label, label_x, self.y + 3, LABEL_W, 18);
+        self.push(box_id, Ctl::Edit, "", box_x, self.y, w, 22);
+        self.y += ROW + 2;
+    }
     fn hint(&mut self, text: &str) {
         let id = self.next_hint;
         self.next_hint += 1;
@@ -312,6 +333,15 @@ fn layout(ctx: &Context) -> (Vec<Spec>, i32) {
         ID_LOCK,
         "Lock zone-maximized windows (no resizing; dragging the title bar restores them)",
     );
+    b.nested(true);
+    b.check_or_box(
+        ID_DRAG_MATCH,
+        &drag_match_label(ctx.windows_drag_distance),
+        "Otherwise, pixels (1-100):",
+        ID_DRAG_PX,
+        50,
+    );
+    b.nested(false);
     b.label("Full-screen maximize (instead of the zone):");
     b.nested(true);
     b.labeled("Hold this key:", ID_MODIFIER, Ctl::Combo, 230);
@@ -448,6 +478,15 @@ pub fn win_up_label(key: BypassModifier) -> String {
     }
 }
 
+/// The "match Windows' drag distance" checkbox, with Windows' current distance.
+fn drag_match_label((cx, cy): (i32, i32)) -> String {
+    if cx == cy {
+        format!("Match Windows' drag distance ({cx} pixels)")
+    } else {
+        format!("Match Windows' drag distance ({cx} by {cy} pixels)")
+    }
+}
+
 fn update_dependent_controls(hwnd: HWND) {
     // Win + bypass + Up is handled by the Win+Up interception, with the bypass key.
     let key = MODIFIERS[combo_index(hwnd, ID_MODIFIER).min(MODIFIERS.len() - 1)].1;
@@ -460,7 +499,11 @@ fn update_dependent_controls(hwnd: HWND) {
     let custom = animate && !checked(hwnd, ID_ANIM_MATCH);
     // The check's time and installing only matter while checking.
     let updates = checked(hwnd, ID_UPDATES);
+    // The drag distance only matters for locked windows.
+    let lock = checked(hwnd, ID_LOCK);
     unsafe {
+        let _ = EnableWindow(item(hwnd, ID_DRAG_MATCH), lock);
+        let _ = EnableWindow(item(hwnd, ID_DRAG_PX), lock && !checked(hwnd, ID_DRAG_MATCH));
         let _ = EnableWindow(item(hwnd, ID_UPDATE_TIME), updates);
         let _ = EnableWindow(item(hwnd, ID_AUTO_INSTALL), updates);
         let _ = EnableWindow(item(hwnd, ID_WINUP_BYPASS), win_up_bypass);
@@ -512,6 +555,7 @@ fn create_controls(hwnd: HWND, specs: &[Spec]) {
         let (class, style, ex): (PCWSTR, u32, u32) = match s.ctl {
             Ctl::Group => (w!("BUTTON"), BS_GROUPBOX as u32, 0),
             Ctl::Label | Ctl::Hint => (w!("STATIC"), 0, 0),
+            Ctl::RightLabel => (w!("STATIC"), SS_RIGHT, 0),
             Ctl::Check => (w!("BUTTON"), BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0, 0),
             Ctl::Combo => (w!("COMBOBOX"), CBS_DROPDOWNLIST as u32 | WS_VSCROLL.0 | WS_TABSTOP.0, 0),
             Ctl::Edit => (w!("EDIT"), ES_AUTOHSCROLL as u32 | WS_TABSTOP.0, WS_EX_CLIENTEDGE.0),
@@ -604,6 +648,8 @@ fn fill(hwnd: HWND, ctx: &Context) {
     fill_combo(hwnd, ID_LOGLEVEL, &LOG_LEVELS, level);
     set_check(hwnd, ID_DRAG, c.snap_on_drag_maximize);
     set_check(hwnd, ID_LOCK, c.lock_zone_maximized);
+    set_check(hwnd, ID_DRAG_MATCH, c.drag_to_restore_match_windows);
+    set_text(hwnd, ID_DRAG_PX, &c.drag_to_restore_distance.to_string());
     set_check(hwnd, ID_PRE_MOUSE, c.preempt_mouse_maximize);
     set_check(hwnd, ID_PRE_WINUP, c.preempt_win_up);
     set_check(hwnd, ID_WINUP_BYPASS, c.win_up_bypass);
@@ -643,11 +689,21 @@ fn read(hwnd: HWND) -> Result<(Config, bool), String> {
         Err(_) if match_windows => Config::default().animation_ms,
         Err(_) => return Err(format!("'{ms_text}' is not a whole number of milliseconds (50-1000).")),
     };
+    let drag_match = checked(hwnd, ID_DRAG_MATCH);
+    let px_text = text(hwnd, ID_DRAG_PX);
+    let drag_px: u32 = match px_text.trim().parse() {
+        Ok(px) => px,
+        // Greyed out while matching Windows, as above.
+        Err(_) if drag_match => Config::default().drag_to_restore_distance,
+        Err(_) => return Err(format!("'{px_text}' is not a whole number of pixels (1-100).")),
+    };
     let cfg = Config {
         bypass_modifier: MODIFIERS[combo_index(hwnd, ID_MODIFIER).min(MODIFIERS.len() - 1)].1,
         already_in_zone: ALREADY[combo_index(hwnd, ID_ALREADY).min(ALREADY.len() - 1)].1,
         snap_on_drag_maximize: checked(hwnd, ID_DRAG),
         lock_zone_maximized: checked(hwnd, ID_LOCK),
+        drag_to_restore_match_windows: drag_match,
+        drag_to_restore_distance: drag_px,
         preempt_mouse_maximize: checked(hwnd, ID_PRE_MOUSE),
         preempt_win_up: checked(hwnd, ID_PRE_WINUP),
         win_up_bypass: checked(hwnd, ID_WINUP_BYPASS),
@@ -740,7 +796,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                     ID_APPLY => {
                         apply(hwnd);
                     }
-                    ID_ANIMATE | ID_ANIM_MATCH | ID_PRE_MOUSE | ID_PRE_WINUP | ID_UPDATES => {
+                    ID_ANIMATE | ID_ANIM_MATCH | ID_PRE_MOUSE | ID_PRE_WINUP | ID_UPDATES | ID_LOCK | ID_DRAG_MATCH => {
                         update_dependent_controls(hwnd)
                     }
                     ID_OPEN_FILE => {
@@ -960,7 +1016,14 @@ mod tests {
             autostart: false,
             monitors_hint: "Connected: BOE0A52".into(),
             check_status: "ok".into(),
+            windows_drag_distance: (4, 4),
         }
+    }
+
+    #[test]
+    fn drag_match_label_shows_windows_distance() {
+        assert_eq!(drag_match_label((4, 4)), "Match Windows' drag distance (4 pixels)");
+        assert_eq!(drag_match_label((6, 8)), "Match Windows' drag distance (6 by 8 pixels)");
     }
 
     #[test]

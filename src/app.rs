@@ -139,6 +139,7 @@ impl App {
             self.config.win_up_bypass,
             self.config.bypass_modifier,
             lock,
+            self.config.custom_drag_distance(),
         );
         preempt::set_paused(self.engine.paused());
         let wanted = mouse || win_up || lock;
@@ -834,6 +835,7 @@ impl App {
             autostart: autostart::is_enabled(&self.exe),
             monitors_hint,
             check_status: self.drift.state.summary(),
+            windows_drag_distance: preempt::windows_drag_distance(),
         });
     }
 

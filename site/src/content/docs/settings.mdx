@@ -112,6 +112,25 @@ Zone-maximized windows don't resize at their edges, and dragging their title bar
 restores them, like truly maximized windows. Hold the full-screen key to resize or move
 one normally.
 
+#### Match Windows' drag distance
+
+<small><code>drag_to_restore_match_windows</code> · default on</small>
+
+How far the mouse can move while you hold a locked window's title bar before it counts
+as a drag and the window returns to its previous size. On: the same distance as a truly
+maximized window, Windows' own drag distance (4 pixels unless it was changed in Windows),
+so a click that wobbles slightly doesn't restore the window. The checkbox shows Windows'
+current distance.
+
+#### Otherwise, pixels
+
+<small><code>drag_to_restore_distance</code> · default <code>4</code></small>
+
+The distance in screen pixels (1 to 100), used when the option above is off. Raise it if
+clicking the title bar sometimes restores the window anyway; lower it to make dragging
+start sooner. It applies only to zone-maximized windows; truly maximized windows keep
+Windows' own distance.
+
 ### Full-screen maximize (instead of the zone)
 
 #### Hold this key
@@ -224,6 +243,8 @@ Every key is optional; these are the defaults:
 ```toml
 log_level = "info"
 check_for_updates = false
+update_check_time = "03:00"
+install_updates_automatically = false
 
 require_fancyzones_enabled = true
 use_fancyzones_default_layout = true
@@ -233,6 +254,8 @@ on_fancyzones_mismatch = "warn"
 already_in_zone = "restore"
 snap_on_drag_maximize = true
 lock_zone_maximized = true
+drag_to_restore_match_windows = true
+drag_to_restore_distance = 4
 bypass_modifier = "shift"
 win_up_bypass = true
 

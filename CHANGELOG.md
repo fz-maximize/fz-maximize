@@ -10,6 +10,10 @@ checks that the version in Cargo.toml has an entry, so add one in the version bu
 Security release PRs add theirs automatically.
 -->
 
+## 0.4.8
+
+- New option: how far the mouse can move while you hold the title bar of a window maximized into a zone before the window returns to its previous size. By default it matches Windows (4 pixels unless you changed it in Windows), like a maximized window; untick "Match Windows' drag distance" in Settings → Behavior to set your own, from 1 to 100 pixels.
+
 ## 0.4.7
 
 - You can choose when the daily update check happens: Settings → General → Check at (3:00 AM by default). If your PC is off or asleep then, it checks as soon as it's on again.

@@ -26,7 +26,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 
 [dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
     "Win32_Devices_Display",
     "Win32_Foundation",

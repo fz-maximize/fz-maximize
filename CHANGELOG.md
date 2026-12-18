@@ -10,6 +10,10 @@ checks that the version in Cargo.toml has an entry, so add one in the version bu
 Security release PRs add theirs automatically.
 -->
 
+## 0.4.9
+
+- Security fix: updates serde_json (RUSTSEC-2026-0649: Deserializing RawValue from Map skips JSON validation; RUSTSEC-2026-0650: Parsing Value from untrusted input can overflow stack; RUSTSEC-2026-0659: Deserialization of `bool` in a map key can produce non-UTF-8 error message).
+
 ## 0.4.8
 
 - New option: how far the mouse can move while you hold the title bar of a window maximized into a zone before the window returns to its previous size. By default it matches Windows (4 pixels unless you changed it in Windows), like a maximized window; untick "Match Windows' drag distance" in Settings → Behavior to set your own, from 1 to 100 pixels.

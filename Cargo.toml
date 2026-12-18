@@ -1,6 +1,6 @@
 [package]
 name = "fz-maximize"
-version = "0.4.8"
+version = "0.4.9"
 edition = "2024"
 rust-version = "1.85"
 description = "Make the Windows maximize action fill the PowerToys FancyZones zone a window is in, instead of the whole monitor."
@@ -26,7 +26,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "registry"] }
 
 [dependencies.windows]
-version = "0.62"
+version = "0.101"
 features = [
     "Win32_Devices_Display",
     "Win32_Foundation",
